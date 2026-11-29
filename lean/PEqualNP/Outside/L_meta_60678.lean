@@ -305,23 +305,22 @@ theorem testBit_enc (l : List Bool) (i : ℕ) : (enc l).testBit i = l.getD i fal
       simp only [enc]
       cases b <;> simp <;> omega
 
-def maskN (N : ℕ) : ℕ := enc (List.replicate N true)
+def maskN (N : ℕ) : ℕ := 2 ^ N - 1
 
 theorem maskN_testBit (N r : ℕ) : (maskN N).testBit r = decide (r < N) := by
-  rw [maskN, testBit_enc]
-  simp only [List.getD_eq_getElem?_getD, List.getElem?_replicate]
-  by_cases h : r < N <;> simp [h]
+  simp [maskN, Nat.testBit_two_pow_sub_one]
 
 variable (goal mask : ℕ) (prs : List (ℕ × ℕ)) (N J : ℕ)
 
 def prsOf : List (ℕ × ℕ) := (List.range J).map (fun j => (N + j, N + J + j))
 
 def sepF (ws : List ℕ) : Bool :=
-  (ws.foldr (fun w acc => acc ||| ((w >>> N) ^^^ (w >>> (N + J)))) 0 &&& maskN J) == maskN J
+  let m := maskN J
+  (ws.foldr (fun w acc => acc ||| ((w >>> N) ^^^ (w >>> (N + J)))) 0 &&& m) == m
 
 def monF (ws : List ℕ) : Bool :=
-  (ws.foldr (fun w acc => acc ||| ((w >>> N) &&& (maskN J ^^^ (w >>> (N + J))))) 0 &&& maskN J)
-    == maskN J
+  let m := maskN J
+  (ws.foldr (fun w acc => acc ||| ((w >>> N) &&& (m ^^^ (w >>> (N + J))))) 0 &&& m) == m
 
 theorem foldr_or_testBit (f : ℕ → ℕ) (ws : List ℕ) (i : ℕ) :
     (ws.foldr (fun w acc => acc ||| f w) 0).testBit i = ws.any (fun w => (f w).testBit i) := by
@@ -377,7 +376,7 @@ variable (nt : Bool)
 def uopN (a : ℕ) : Finset ℕ := if nt then {mask ^^^ a} else ∅
 
 def chk (k : ℕ) (ws : List ℕ) : Bool :=
-  decide (ws.length ≤ k + 2) && sepF N J ws && ((nt && ws.length != k + 2) || monF N J ws)
+  decide (ws.length ≤ k + 2) && (if nt then sepF N J ws && (ws.length != k + 2 || monF N J ws) else monF N J ws)
 
 def LS : ℕ → List ℕ → Bool
   | 0, ws => ws == [goal]
@@ -389,12 +388,13 @@ def LS : ℕ → List ℕ → Bool
             [t.2, t.1 :: t.2].any (fun kept => LS k ((mask ^^^ t.1) :: kept))))))
 
 theorem chk_mono {k : ℕ} {ws : List ℕ} (h : chk N J nt k ws = true) : chk N J nt (k + 1) ws = true := by
-  simp only [chk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne] at h ⊢
-  obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  refine ⟨⟨by omega, h2⟩, ?_⟩
-  rcases h3 with ⟨hn, hl⟩ | h
-  · exact Or.inl ⟨hn, by omega⟩
-  · exact Or.inr h
+  cases nt <;> simp only [chk, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne] at h ⊢
+  · exact ⟨by omega, h.2⟩
+  · obtain ⟨h1, h2, h3⟩ := h
+    refine ⟨by omega, h2, ?_⟩
+    rcases h3 with hl | hm
+    · exact Or.inl (by omega)
+    · exact Or.inr hm
 
 theorem LS_mono : ∀ k ws, LS goal mask N J nt k ws = true → LS goal mask N J nt (k + 1) ws = true := by
   intro k
@@ -479,15 +479,15 @@ theorem chk_of_live (hD : ∀ pq ∈ prsOf N J, Dpq pq goal)
     (h : live bop (uopN mask nt) goal (k + 1) ws.toFinset) : chk N J nt k ws = true := by
   have hcard := live_card h
   rw [List.toFinset_card_of_nodup hn] at hcard
-  have hsep := sepF_of N J (sep_of_live goal mask (prsOf N J) nt hD hM h)
-  simp only [chk, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, bne_iff_ne]
-  refine ⟨⟨hcard, hsep⟩, ?_⟩
-  by_cases hnt : nt = true
-  · by_cases hl : ws.length = k + 2
-    · exact Or.inr (monF_of N J (mon_of_live goal mask (prsOf N J) nt hO hn h (Or.inr hl)))
-    · exact Or.inl ⟨hnt, hl⟩
-  · exact Or.inr (monF_of N J (mon_of_live goal mask (prsOf N J) nt hO hn h
-      (Or.inl (by simpa using hnt))))
+  cases nt
+  · simp only [chk, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨hcard, monF_of N J (mon_of_live goal mask (prsOf N J) false hO hn h (Or.inl rfl))⟩
+  · have hsep := sepF_of N J (sep_of_live goal mask (prsOf N J) true hD hM h)
+    simp only [chk, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, bne_iff_ne]
+    refine ⟨hcard, hsep, ?_⟩
+    by_cases hl : ws.length = k + 2
+    · exact Or.inr (monF_of N J (mon_of_live goal mask (prsOf N J) true hO hn h (Or.inr hl)))
+    · exact Or.inl hl
 
 theorem LS_complete (hD : ∀ pq ∈ prsOf N J, Dpq pq goal)
     (hM : ∀ pq ∈ prsOf N J, mask.testBit pq.1 = mask.testBit pq.2)
@@ -906,6 +906,96 @@ theorem rows_eval {n m : ℕ} (A : Fin n → Fin m → Bool) (ex : List (Fin n �
     intro p _
     exact hr p.1 p.2
 
+
+theorem live_no_zero {goal mask : ℕ} (hg : goal ≠ 0) :
+    ∀ {k : ℕ} {s : Finset ℕ}, live bop (uopN mask false) goal k s → 0 ∉ s := by
+  intro k
+  induction k with
+  | zero =>
+    intro s h h0
+    change s = {goal} at h
+    rw [h, Finset.mem_singleton] at h0
+    exact hg h0.symm
+  | succ k ih =>
+    intro s h h0
+    rcases h with skip | ⟨a, ha, b, hb, _, z, hz, hout, rest, rfl, tail⟩ | ⟨a, _, z, hz, _⟩
+    · exact ih skip h0
+    · simp only [bop, Finset.mem_insert, Finset.mem_singleton] at hz
+      have hne0_a : a ≠ 0 := by
+        rintro rfl
+        rcases hz with rfl | rfl
+        · exact hout (by simpa using ha)
+        · exact hout (by simpa using hb)
+      have hne0_b : b ≠ 0 := by
+        rintro rfl
+        rcases hz with rfl | rfl
+        · exact hout (by simpa using hb)
+        · exact hout (by simpa using ha)
+      have hnotr : 0 ∉ rest := fun hr => ih tail (Finset.mem_insert_of_mem hr)
+      simp only [Finset.mem_insert] at h0
+      rcases h0 with rfl | rfl | hr
+      · exact hne0_a rfl
+      · exact hne0_b rfl
+      · exact hnotr hr
+    · simp [uopN] at hz
+
+theorem or_eq_of_and_eq {x y : ℕ} (h : x &&& y = x) : x ||| y = y := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have hi := congrArg (fun n => n.testBit i) h
+  simp only [Nat.testBit_and, Nat.testBit_or] at hi ⊢
+  rcases hx : x.testBit i <;> rcases hy : y.testBit i <;> simp_all
+
+theorem live_no_mask {goal mask : ℕ} (hg : goal ≠ mask) :
+    ∀ {k : ℕ} {s : Finset ℕ}, (∀ x ∈ s, x &&& mask = x) →
+      live bop (uopN mask false) goal k s → mask ∉ s := by
+  intro k
+  induction k with
+  | zero =>
+    intro s _ h hm
+    change s = {goal} at h
+    rw [h, Finset.mem_singleton] at hm
+    exact hg hm.symm
+  | succ k ih =>
+    intro s hsub h hm
+    rcases h with skip | ⟨a, ha, b, hb, _, z, hz, hout, rest, rfl, tail⟩ | ⟨a, _, z, hz, _⟩
+    · exact ih hsub skip hm
+    · simp only [bop, Finset.mem_insert, Finset.mem_singleton] at hz
+      have ha_m : a &&& mask = a := hsub a ha
+      have hb_m : b &&& mask = b := hsub b hb
+      have hz_m : z &&& mask = z := by
+        rcases hz with rfl | rfl
+        · apply Nat.eq_of_testBit_eq; intro i
+          have := congrArg (fun n => n.testBit i) ha_m
+          simp only [Nat.testBit_and] at this ⊢
+          rcases ha : a.testBit i <;> rcases hb : b.testBit i <;> rcases hm_i : mask.testBit i <;> simp_all
+        · apply Nat.eq_of_testBit_eq; intro i
+          have h1 := congrArg (fun n => n.testBit i) ha_m
+          have h2 := congrArg (fun n => n.testBit i) hb_m
+          simp only [Nat.testBit_and, Nat.testBit_or] at h1 h2 ⊢
+          rcases ha : a.testBit i <;> rcases hb : b.testBit i <;> rcases hm_i : mask.testBit i <;> simp_all
+      have hne_a : a ≠ mask := by
+        rintro rfl
+        rcases hz with rfl | rfl
+        · rw [Nat.and_comm, hb_m] at hout; exact hout hb
+        · rw [Nat.or_comm, or_eq_of_and_eq hb_m] at hout; exact hout ha
+      have hne_b : b ≠ mask := by
+        rintro rfl
+        rcases hz with rfl | rfl
+        · rw [ha_m] at hout; exact hout ha
+        · rw [or_eq_of_and_eq ha_m] at hout; exact hout hb
+      have hsub_t : ∀ x ∈ insert z rest, x &&& mask = x := by
+        intro x hx
+        rcases Finset.mem_insert.mp hx with rfl | hr
+        · exact hz_m
+        · exact hsub x (Finset.mem_insert_of_mem (Finset.mem_insert_of_mem hr))
+      have hnotr : mask ∉ rest := fun hr => ih hsub_t tail (Finset.mem_insert_of_mem hr)
+      simp only [Finset.mem_insert] at hm
+      rcases hm with rfl | rfl | hr
+      · exact hne_a rfl
+      · exact hne_b rfl
+      · exact hnotr hr
+    · simp [uopN] at hz
+
 theorem refuteM {n m : ℕ} (A : Fin n → Fin m → Bool) (K Nb J Nt goal mask : ℕ) (init : List ℕ)
     (ex : List (Fin n × Fin m))
     (hN : (rowsOf n m ex).length = Nt) (hgoal : enc (goalOf A ex) = goal) (hmask : maskN Nt = mask)
@@ -924,6 +1014,85 @@ theorem refuteM {n m : ℕ} (A : Fin n → Fin m → Bool) (K Nb J Nt goal mask 
   simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hop
   refine ⟨⟨by rcases hop with h | h <;> simp [h], hl⟩, fun _ => ?_⟩
   rcases hop with h | h <;> rw [h] <;> simp
+
+
+theorem refuteM_nc {n m : ℕ} (A : Fin n → Fin m → Bool) (K Nb J Nt goal mask : ℕ) (init : List ℕ)
+    (ex : List (Fin n × Fin m))
+    (hN : (rowsOf n m ex).length = Nt) (hgoal : enc (goalOf A ex) = goal) (hmask : maskN Nt = mask)
+    (hinit : ((List.range (n + m)).all (fun i => (0 :: mask :: init).contains (beh (rowsOf n m ex) i))) = true)
+    (hnd : init.Nodup)
+    (hsubm : init.all (fun x => (x &&& mask) == x) = true)
+    (hgn0 : goal != 0) (hgnm : goal != mask)
+    (hprs : (List.range J).all (fun j => (goal.testBit (Nb + j) && !goal.testBit (Nb + J + j)) &&
+      (mask.testBit (Nb + j) == mask.testBit (Nb + J + j))) = true)
+    (hsearch : init.sublists.all (fun l => !LS goal mask Nb J false K l) = true) :
+    ¬ PEqualNP.Represents.RepSizeAtMost A K := by
+  rintro ⟨C, hC, hs, hr⟩
+  have hL : ∀ x ∈ rowsOf n m ex, x.length = n + m := rows_len n m ex
+  have hinp : ∀ i < n + m, (0 :: mask :: init).contains (beh (rowsOf n m ex) i) = true := by
+    intro i hi
+    exact List.all_eq_true.mp hinit i (List.mem_range.mpr hi)
+  have hinv : ∀ i, beh (rowsOf n m ex) i ∈ (0 :: mask :: init).toFinset := by
+    intro i
+    rw [List.mem_toFinset]
+    by_cases h : i < n + m
+    · exact List.contains_iff_mem.mp (hinp i h)
+    · rw [beh_beyond hL (Nat.le_of_not_lt h)]; simp
+  have hfin : beh (stepAll C.gates (rowsOf n m ex)) C.output = goal := by
+    rw [← hgoal, ← rows_eval A ex C hr, beh, stepAll_eq, List.map_map]; rfl
+  have hF : ∀ g ∈ C.gates, okN false g := by
+    intro g hg
+    obtain ⟨hop, hl⟩ := hC g hg
+    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hop
+    refine ⟨⟨by rcases hop with h | h <;> simp [h], hl⟩, fun _ => ?_⟩
+    rcases hop with h | h <;> rw [h] <;> simp
+  have hb := to_buildN false Nt goal C.gates hF (n + m) (rowsOf n m ex) (0 :: mask :: init).toFinset
+    hL hN (by rw [hmask]; simp) hinv C.output hfin
+  rw [hmask] at hb
+  have hb' := build_mono hb K hs
+  obtain ⟨S, hS, hlive⟩ := compress hb'
+  have hsub_all : ∀ x ∈ S, x &&& mask = x := by
+    intro x hx
+    have hx' := List.mem_toFinset.mp (hS hx)
+    simp only [List.mem_cons] at hx'
+    rcases hx' with rfl | rfl | hx''
+    · simp
+    · simp
+    · exact beq_iff_eq.mp (List.all_eq_true.mp hsubm x hx'')
+  have h0S : 0 ∉ S := live_no_zero (bne_iff_ne.mp hgn0) hlive
+  have hmS : mask ∉ S := live_no_mask (bne_iff_ne.mp hgnm) hsub_all hlive
+  have hSinit : S ⊆ init.toFinset := by
+    intro x hx
+    have hx' := List.mem_toFinset.mp (hS hx)
+    simp only [List.mem_cons] at hx'
+    rcases hx' with rfl | rfl | hx''
+    · exact False.elim (h0S hx)
+    · exact False.elim (hmS hx)
+    · exact List.mem_toFinset.mpr hx''
+  have hall : ∀ pq ∈ prsOf Nb J, (goal.testBit pq.1 = true ∧ goal.testBit pq.2 = false) ∧
+      mask.testBit pq.1 = mask.testBit pq.2 := by
+    intro pq hpq
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hpq
+    have := List.all_eq_true.mp hprs j hj
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at this
+    exact this
+  have hO : ∀ pq ∈ prsOf Nb J, goal.testBit pq.1 = true ∧ goal.testBit pq.2 = false :=
+    fun pq hpq => (hall pq hpq).1
+  have hD : ∀ pq ∈ prsOf Nb J, Dpq pq goal := by
+    intro pq hpq; have := hO pq hpq; unfold Dpq; rw [this.1, this.2]; simp
+  have hM : ∀ pq ∈ prsOf Nb J, mask.testBit pq.1 = mask.testBit pq.2 :=
+    fun pq hpq => (hall pq hpq).2
+  let l := init.filter (fun x => decide (x ∈ S))
+  have hl_sub : l ∈ init.sublists := List.mem_sublists.mpr List.filter_sublist
+  have hl_nd : l.Nodup := hnd.filter _
+  have hl_fs : l.toFinset = S := by
+    ext x
+    simp only [l, List.mem_toFinset, List.mem_filter, decide_eq_true_eq]
+    exact ⟨fun h => h.2, fun h => ⟨List.mem_toFinset.mp (hSinit h), h⟩⟩
+  have hc := LS_complete goal mask Nb J false hD hM hO K l hl_nd (hl_fs ▸ hlive)
+  have hf := List.all_eq_true.mp hsearch l hl_sub
+  rw [hc] at hf
+  exact Bool.noConfusion hf
 
 theorem refuteF {n m : ℕ} (A : Fin n → Fin m → Bool) (K Nb J Nt goal mask : ℕ) (init : List ℕ)
     (ex : List (Fin n × Fin m))
